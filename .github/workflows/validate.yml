@@ -301,6 +301,68 @@ jobs:
           print("render_assert accepted the fixed page OK")
           EOF
 
+      - name: Reader template synchronization and structural regressions
+        run: |
+          python3 scripts/verify_crops.py assets/example_paper.pdf assets/crops.json --figs assets/figs --no-caption
+          python3 - <<'EOF'
+          import pathlib, subprocess, sys, tempfile
+          sys.path.insert(0, 'scripts')
+          from validate import check_reader22
+
+          src = pathlib.Path('assets/template.html').read_text(encoding='utf-8')
+          assert 'data-reader="2.2"' in src and not check_reader22(src)
+          for before, after in [
+              ('id="readProgress"', 'id="wrong"'),
+              ('id="s2"', 'id="s1"'),
+              ('class="linkbar"', 'class="wrong"'),
+              ('aria-live="polite"', 'aria-live="off"'),
+              ('class="result"', 'class="wrong"'),
+          ]:
+              assert check_reader22(src.replace(before, after, 1)), f"did not detect broken {before}"
+
+          def sync(code, *args):
+              r = subprocess.run([sys.executable, 'scripts/sync_reader.py', *args],
+                                 capture_output=True, text=True)
+              assert r.returncode == code, (r.stdout, r.stderr)
+              return r.stdout
+
+          with tempfile.TemporaryDirectory() as temp:
+              page, old = (pathlib.Path(temp) / name for name in ('page.html', 'legacy.html'))
+              correct = src.replace('<main class="wrap">','<main class="wrap" data-local="keep">')
+              outdated = correct.replace('<style id="reader-style">','<style id="reader-style">/* drift */')
+              page.write_text(outdated, encoding='utf-8')
+              old.write_text('<html lang="en"></html>', encoding='utf-8')
+              assert '/* drift */' in sync(0, page)
+              sync(1, '--check', page)
+              sync(2, '--write', page, old)
+              assert page.read_text(encoding='utf-8') == outdated
+              sync(0, '--write', page)
+              sync(0, '--check', page)
+              assert page.read_text(encoding='utf-8') == correct
+          EOF
+
+      - name: Reader v2.2 template and mobile regression
+        working-directory: assets
+        run: |
+          python3 ../scripts/validate.py template.html
+          python3 ../scripts/render_assert.py template.html
+          python3 - <<'EOF'
+          import pathlib, subprocess, sys, tempfile
+
+          # A phone-only regression must fail even when the desktop check passes.
+          source = pathlib.Path("template.html").read_text(encoding="utf-8")
+          broken = source.replace("</head>", """
+            <style>@media (max-width:430px){html{min-width:800px!important}}</style>
+            </head>""", 1)
+          with tempfile.NamedTemporaryFile("w", dir=".", suffix=".html", encoding="utf-8") as f:
+              f.write(broken)
+              f.flush()
+              r = subprocess.run([sys.executable, "../scripts/render_assert.py", f.name],
+                                 capture_output=True, text=True)
+              assert r.returncode == 1 and "phone viewport scrolls horizontally" in r.stdout, (
+                  f"mobile overflow regression missed or failed for another reason:\n{r.stdout}{r.stderr}")
+          EOF
+
       - name: check_collection consistency gate
         run: |
           python3 - <<'EOF'

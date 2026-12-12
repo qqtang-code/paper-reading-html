@@ -3,7 +3,7 @@ name: paper-reading-html
 description: >-
   论文精读 HTML 生成与部署。当用户给出一篇论文(arXiv 链接 / PDF 文件),要求"讲解、精读、
   梳理、读论文、做笔记、paper reading、生成 HTML 解读页、放到个人主页/项目页/github.io 子路径",
-  或要求"英文版、English edition、双语、中英切换、bilingual"时使用。
+  或要求英文版、双语、更新精读页样式、统一合集阅读体验、把已有页面改动同步回模板时使用。
   产出"图文配合"的中文精读页面:全部图表按原文 300 DPI 高清提取、等比缩放不裁剪、图表随讲解段落
   内嵌(而非图表单列、文字单讲),并可将产物推送到远程 GitHub / GitHub Pages。可按需生成同目录
   英文版 en.html 与全站 中/EN 语言切换(pr-lang 偏好记忆)。适用于任何论文讲解
@@ -13,8 +13,10 @@ description: >-
 
 # 论文精读 HTML(Paper Reading HTML)
 
-把一篇论文变成"图文配合"的中文精读 HTML 页面。命名灵感:arXiv:2606.13233 (ReSET, NVFP4 推理)
-精读页的经验模板。
+把论文里的问题、方法、证据与局限写成一篇可以顺着读下去的图文精读。默认使用 [v2.2 模板](assets/template.html)。
+模板以 ReSET 为例，包含一张论文原图、九节节选和可切换的实验数据。生成新页面时替换示例全部内容、资源链接和元数据，完整覆盖目标论文的图表。示例篇幅只用来演示排版。
+
+**如果用户只要求更新旧页面的外观**，直接读[改版差异与迁移步骤](references/reader-v2.2.md)，先辨认正文和跳转入口。保留章节内容、图注、图表、公式、引用、术语、个人批注和原有链接。已有原图可直接复用。逐份复核双语映射，完成第 5 步及适用的合集校验。
 
 ## 产出物
 
@@ -145,23 +147,12 @@ python3 "$SKILL_DIR/scripts/verify_crops.py" paper.pdf crops.json     # 默认�
    补充→点评"讲述、每节 `sec-no`+`h2.sec`、局部 `note`/`takeaway` 强调块、公式用 `.math` 块、
    结尾脚注说明"图片为原文高清提取"。
 6. 中文文本与 HTML 结构用文件写入,避免 heredoc 转义问题;超长 HTML 分 part1/part2 写后 `cat` 合并。
-7. **读者体验层(v2 模板内置,必须保留)**:深色模式(记忆偏好、默认跟随系统)、顶栏章节跳转、
-   点击图片 lightbox 看原图、回到顶部、文末术语速查章节(正文缩写用 `<abbr title>` 悬停释义)、
-   公式用 KaTeX 渲染(display `$$…$$` + 内联 `$…$`),避免 Unicode 组合字符(Ĥ/H̄/τ₀ 等)在部分字体下错位、og 分享标签、打印友好(@media print)。校验器会逐项检查这些特性,
-   缺失即 FAIL。
+7. **v2.2 阅读页**。使用 `<html lang="zh-CN" data-reader="2.2">`，英文版固定 `lang="en"`。沿用模板中的 `reader-theme`、`reader-style` 和 `reader-script` 三个独立区块。改动这些通用区块后，可用 `scripts/sync_reader.py` 生成页面 diff。
 
-   三个**v2.1 新增**的阅读体验件(模板已内置,复制骨架时不要删):
-
-   - **阅读进度条**:顶栏底边的 2px 高亮条(`<div class="progress" id="readProgress">`),
-     滚动时按 `scrollY / (scrollHeight - innerHeight)` 用 `transform:scaleX()` 驱动,
-     长页面(20+ 图)能感知"还要读多久"。纯 CSS 变换,不触发重排;`@media print` 里隐藏。
-   - **窄屏章节条**:`@media (max-width:860px)` 下桌面 `.jump` 链接隐藏,改显示 `.linkbar`
-     横向滚动 chip 条(9 个章节 pill),JS 按当前可视小节高亮并自动滚入视野。
-     **`.linkbar` 的锚点必须与 `.jump` 保持一致**——增删章节时两处同步改,否则手机上点不到。
-   - **图注层级**:`figcaption` 不再做成"左侧色条卡片"(那样会和 `.note`/`.takeaway` 撞风格),
-     改为图片下方的附着说明:上方 1px 分割线、无底色、`b` 为深色小字(英文原句降级)、
-     `.zh` 中文解读保持 14px 作为视觉主体、`.pgref` 页码 11.5px 弱化。层级关系变成
-     "图片 > 中文解读 > 英文原句 > 页码",读者一眼分得清主次。
+   - **首屏先讲问题**。`.kicker` 放回合集的相对链接和分类、图表数或核实过的页数。`h1` 只放论文短名，`small` 用一句话说清关键机制，`.subtitle` 交代一个具体矛盾或问题。保留 3–5 个有区分度的主题标签。分隔线下的 `.meta a.paper` 放完整论文名及可核验的链接，随后放简短署名、来源和代码链接。旧版长导读、全体作者、机构和额外链接可放入 `details.paper-details`。单篇页把返回链接改成有效的论文或项目入口。
+   - **正文按阅读顺序编排**。保留 `<body id="top">`、`<main class="wrap">` 和 `nav.toc`。桌面双栏目录覆盖全部章节。顶栏可挑选主要章节，`.jump` 与 `.linkbar` 的目标和顺序要一致。窄屏下改用横向章节条，当前章节随滚动高亮。进度条 `#readProgress`、回顶和打印样式随模板保留。
+   - **证据紧随论点**。主结果可放入 `.kv`，短数字用 `.kv.metrics`，同时写清单位、硬件与基线。`.note` 解释读数条件，`.takeaway` 归纳结论。图注用分割线和两级文字，`.zh` 或 `.ex` 解读关键证据，`.pgref` 标页码。保留术语速查和正文 `<abbr title>`。公式使用 KaTeX，行间 `$$…$$`、行内 `\(...\)`，比较符写成 `&lt;` 和 `&gt;`，保留字面美元金额。
+   - **交互与可访问性**。沿用系统主题与 `pr-theme` 记忆、键盘打开图片、点图放大到原始尺寸、Esc 关闭和焦点归还。需要读者对照同一实验的不同设置时，可加 `.trial`，`.choices` 里至少两个按钮，按顺序配等量的 `.result`，放在 `aria-live="polite"` 区域内。写清每档数据的来源和推算过程。关闭脚本或打印时也应能读到全部结果。不要为凑交互虚构数字。
 8. **溯源标注(推荐;缺项时校验器输出 WARN 提醒)**:速览章"读数约定"note、上游方法的行内引用、
    点评章"技术来源一览"表与"未披露、值得补测"清单、每张图注末尾的原文页码(`span.pgref`)。
    做法与代码样例见下节"溯源与深读增强"。
@@ -239,10 +230,11 @@ python3 "$SKILL_DIR/scripts/validate.py" res.html
 图注都有、要么一张都没有(只标一部分判 FAIL)。⑪ **自绘图合规**——带 `data-selfchart` 的 figure
 必须在图注里标「本页自绘 / Self-drawn」,且**不得**使用 `Figure N:` / `Table N:` 编号(见第 5.5 步)。
 ⑫ **`$..$` 与美元金额冲突**(见下)。
+带 `data-reader="2.2"` 的页面还会校验唯一 ID、封面字段、目录覆盖、桌面与手机导航顺序、进度条、图注分割线及可选算例的按钮与结果对应关系。
 全部 PASS 才可交付。
 
 输出里 `exhibits=` 指论文图表张数(按 `<b>Figure N:</b>` / `<b>Table N:</b>` 统计),
-`data-tables=` 指页面内真实 HTML 数据表(术语表等)。表格以「原图 + figcaption」呈现时
+`data-tables=` 只计以 `Table N` 开头的编号 HTML 数据表，术语表和描述性标题另计。表格以「原图 + figcaption」呈现时
 `data-tables` 为 0 是**正常的**,不要误读成"没有表格"。
 
 推荐项缺失不判 FAIL,以 `WARN (recommended)` 提示:读数约定 / 行内引用 / 原文页码 / 待补测清单 /
@@ -254,7 +246,7 @@ python3 "$SKILL_DIR/scripts/validate.py" res.html
 python3 "$SKILL_DIR/scripts/render_assert.py" res.html          # 依赖 playwright + chromium
 ```
 
-`validate.py` 全部是**源码级正则**,对"渲染后才暴露"的错误天然无感。最典型的一类是
+`validate.py` 检查 HTML 结构和源码。页面真正显示的效果还要在浏览器中核验。最典型的一类是
 **KaTeX 单美元内联分隔符吞掉美元金额**:页面正文报 `$0.583`、`$7.23` 这类成本,而 KaTeX 把成对的
 `$` 当公式定界符,中间整段中英文被排成斜体乱码——**源码完全合法、`validate.py` 全 PASS、页面已经坏了**。
 凡论文正文出现成本/价格数字,内联数学一律写 `\(...\)`,`delimiters` 里删掉 `{left:'$',right:'$'}`。
@@ -262,6 +254,8 @@ python3 "$SKILL_DIR/scripts/render_assert.py" res.html          # 依赖 playwri
 `render_assert.py` 在 Chromium 里加载页面并断言读者真正看到的东西:
 图表可解码 / **每个美元金额仍以字面出现** / KaTeX 节点数等于源码数学处数且无 `.katex-error` /
 无 `\(` `\)` 残留 / 无横向溢出 / 无 console 与 pageerror。
+
+v2.2 还在 1400px 桌面和 390px 手机宽度下实测章节定位、阅读进度、主题记忆、图片原尺寸缩放与焦点归还。出现算例或语言切换器时，会逐档切换并核验目标语言及锚点。另抽看一组中英长标题、公式密集段落和深色模式的截图。
 
 - 退出码:`0` PASS、`1` FAIL、`2` 环境问题(未装 Playwright/Chromium、KaTeX CDN 不可达等)。
   `2` **不等于**通过,但也不是页面缺陷,按提示修环境后重跑。
@@ -272,8 +266,8 @@ python3 "$SKILL_DIR/scripts/render_assert.py" res.html          # 依赖 playwri
 
 | 页面类型 | `delimiters` 配置 | 单 `$` 的含义 | 数学处数怎么算 |
 |---|---|---|---|
-| 纯公式页(正文无成本数字) | 保留 `{left:'$'}` | 行内公式定界符 | `$$` + `\(` + 成对单 `$` |
-| 含美元金额页(如评测成本) | 删掉 `{left:'$'}` | **货币符号** | 只算 `$$` + `\(` |
+| 旧版纯公式页(正文无成本数字) | 可保留 `{left:'$'}` | 行内公式定界符 | `$$` + `\(` + 成对单 `$` |
+| v2.2 新页及含美元金额页 | 删掉 `{left:'$'}` | **货币符号** | 只算 `$$` + `\(` |
 
 脚本从源码里的 `renderMathInElement({delimiters:[…]})` 读取实际配置再决定口径。
 早期版本对两类页面都用同一套口径,导致**双向误报**:纯公式页报"17 个金额被吞"(其实每个 `$` 都是公式),
@@ -338,7 +332,7 @@ gh api -X POST repos/<user>/<PaperName>-Project-Page/pages \
 ### 6b. 并入已有的**合集仓库**(monorepo)
 
 若用户已有 `Paper-Reading-Collection` 这类合集,一篇论文不是"一个仓库",而是合集里的一个目录。
-**每篇固定 5 个文件**(这套约定没有写进工具,靠这里约束):
+新条目采用以下目录。旧条目可能另有分流页、本地 KaTeX 和专用脚本，改版时保留原路径。
 
 ```
 <root>/
@@ -354,15 +348,17 @@ gh api -X POST repos/<user>/<PaperName>-Project-Page/pages \
     └── README.md              ← 本篇摘要(中文精读页/英文版/图片/分类/在线阅读链接)
 ```
 
-并入时**必须同步四处**,少一处就会出现"门户看不到""README 多一篇"这类不一致:
+新增论文时**必须同步四处**,少一处就会出现"门户看不到""README 多一篇"这类不一致:
 
-1. 新建 `<category>/<paper-slug>/` 并放入上述 5 个文件;
+1. 新建 `<category>/<paper-slug>/` 并放入上述文件与图片目录;
 2. 门户 `index.html` 加一张 `<div class="pcard">`(中英双 span;**标题开头的带圈序号全站唯一**,
    且**按 DOM 顺序递增**——序号必须与它在矩阵/总览表里的次序一致);
 3. 分类 `<category>/README.md` 表格加一行;
 4. 总 `README.md` 的论文总览表加一行,并**重算 hero 统计**(论文数 / 图表数),不要手写估计值。
 
-**改完先自检再推**:
+更新 `verify_live.py` 的页面清单。遇到历史分流入口时，显式列出目录、真正的中文文件和英文文件。仅改版时，无需改动论文编号与合集统计。推送前对照工作区和暂存区，避免把原有未提交批注一并发布。
+
+**改完先自检再推**
 
 ```bash
 python3 "$SKILL_DIR/scripts/check_collection.py" .        # 序号唯一且 DOM 单调、README↔卡片、统计从磁盘重算
@@ -386,7 +382,7 @@ git add -A && git commit -m "<论文名>: 精读页 + 英文版" && git push
 ## 第 7 步(可选):中英双语版(中文精读 + English edition)
 
 用户要求"英文版 / 中英切换 / 面向国际读者"时,在**同一论文目录**加 `en.html`,与中文页共用
-`figs/`(绝不重复提取图片),不改动已交付的中文页。英文版深度按论文重要性二选一:
+`figs/`。中文页同步添加反向切换链接，保留正文。英文版深度按论文重要性二选一:
 
 - **完整英文镜像**(旗舰论文):全部章节、全部图表、逐段翻译,结构 1:1 对应中文页;
 - **英文速读版**(常规论文):完整速览(kv 卡列贡献/关键数字)+ 论文全部图表按叙述顺序内嵌
@@ -400,13 +396,13 @@ git add -A && git commit -m "<论文名>: 精读页 + 英文版" && git push
 > 中文页立刻可校验;然后再把英文内容补齐,最后两页一起过 5a + 5b。分阶段验收时也可用
 > `validate.py index.html en.html` 成对校验,一次看到两页状态。
 
-- `<html lang="en">`;读者体验层(深色模式/顶栏/lightbox/KaTeX/术语表 `id="s9"`/abbr 悬停)
+- `<html lang="en" data-reader="2.2">`，读者体验层(深色模式/顶栏/lightbox/KaTeX/术语表 `id="s9"`/abbr 悬停)
   与中文页完全一致,校验器同样强制检查。
 - 图注结构对应中文页的 `.zh` 解读行,改用 `<span class="ex">` 承载英文解读(CSS 样式照抄 `.zh`):
 
 ```html
 <figcaption>
-  <b>Figure 7:</b>Using $\hat{H}_{\text{step}}$ only can misclassify low-entropy tokens.
+  <b>Figure 7:</b>Using \(\hat{H}_{\text{step}}\) only can misclassify low-entropy tokens.
   <span class="ex">If the step-relative threshold were used everywhere, ...</span>
 </figcaption>
 ```
@@ -426,7 +422,7 @@ git add -A && git commit -m "<论文名>: 精读页 + 英文版" && git push
 
 ### 语言偏好约定(pr-lang)
 
-全站统一用 `localStorage['pr-lang']`(`'zh'`/`'en'`)记住读者选择,**首次访问跟随浏览器语言**
+全站统一用 `localStorage['pr-lang']`（`'zh'` 或 `'en'`）记住读者选择。**门户及历史分流入口**首次访问跟随浏览器语言
 (任何 `zh` 开头的 locale → zh,否则 en)。判定逻辑固定写法:
 
 ```js
@@ -438,24 +434,16 @@ if (lang !== 'zh' && lang !== 'en') {
 
 ### 精读页的语言切换器
 
-每个中文页顶栏(theme-toggle 旁)加 EN 按钮,**先写偏好再跳转**,让目标页直接以所选语言
-渲染;英文页对称地链回中文页。样式与 theme-toggle 同族:
-
-```css
-.lang-toggle{border:1px solid var(--border); background:var(--card); color:var(--ink);
-             border-radius:8px; padding:4px 10px; font-size:12.5px; cursor:pointer;
-             text-decoration:none; font-weight:700; white-space:nowrap}
-.lang-toggle:hover{border-color:var(--accent); color:var(--accent)}
-```
+在 `.topbar .links` 内、主题按钮旁插入对应语言的链接。单语模板可以省略。v2.2 脚本会保存 `pr-lang` 并跳到目标章节。两个版本内容顺序相同且 ID 一致时自动沿用当前 ID。
 
 ```html
-<!-- 中文页 → 英文版 -->
-<a class="lang-toggle" href="en.html" title="Read in English"
-   onclick="try{localStorage.setItem('pr-lang','en')}catch(e){}">EN</a>
-<!-- 英文页 → 中文版(中文页文件名按实际,如 index.html) -->
-<a class="lang-toggle" href="index.html" title="阅读中文版"
-   onclick="try{localStorage.setItem('pr-lang','zh')}catch(e){}">中文</a>
+<!-- 中文页 -->
+<a class="lang-toggle" href="en.html" hreflang="en" title="Read in English">EN</a>
+<!-- 英文页 -->
+<a class="lang-toggle" href="index.html" hreflang="zh-CN" title="阅读中文版">中文</a>
 ```
+
+速读版合并章节时给跳转链接加 `data-sections`。其值按**本页所有 section 的 DOM 顺序**逐一列出对方页面中语义最近的目标 ID。例如第二、三节在英文版合并时，中文页可写 `data-sections="s1 s2 s2 s3"`，英文页可写 `data-sections="s1 s2 s4"`。实际值须对照正文逐节决定。
 
 ### 门户/索引页:页内双语(inline i18n)
 
@@ -510,25 +498,7 @@ document.getElementById('langToggle').addEventListener('click', function(){
 
 ### 目录入口的语言分流
 
-若论文目录有 `index.html` 入口,改成"读 pr-lang → `location.replace` 到对应语言页"的
-重定向 stub,并留无 JS 兜底链接:
-
-```html
-<script>
-(function(){
-  var ZH = 'Declarative-Attention论文精读_HTML.html', EN = 'en.html';
-  var lang = null; try{ lang = localStorage.getItem('pr-lang'); }catch(e){}
-  if (lang !== 'zh' && lang !== 'en') {
-    lang = String(navigator.language || navigator.userLanguage || 'en').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
-  }
-  location.replace(lang === 'en' ? EN : ZH);
-})();
-</script>
-<p>正在跳转…… Redirecting…</p>
-<p><a href="中文页.html">中文精读版</a> · <a href="en.html">English edition</a></p>
-```
-
-重定向只兜"直接输入目录 URL"的场景;且该 stub 不是阅读页,不必过校验器。
+新合集条目直接用 `index.html` 放中文正文，`en.html` 放英文正文。两页以各自的 `lang` 为准，语言偏好供门户和历史入口使用。维护既有分流目录时保留 `index.html` 的跳转逻辑及无脚本兜底链接。英文页应直接链接中文正文的真实文件名。跳转入口只测试跳转，不套精读模板。
 
 ### 双语版的校验与上线
 
@@ -550,9 +520,12 @@ paper-reading-html/
 ├── SKILL.md                ← 本文件
 ├── README.md               ← 读者视角的使用指南(两种用法 + 铁律)
 ├── references/
+│   ├── reader-v2.2.md      ← 版式差异、旧页迁移和同步方法
 │   └── lieflat-charts.md   ← 本页自绘图表的完整规程(何时画 + 交付契约 + 对接方式 + 许可)
 ├── assets/
-│   ├── template.html       ← HTML 骨架(样式 + 结构)
+│   ├── template.html       ← v2.2 可运行的 ReSET 精读节选
+│   ├── crops.json          ← 示例图 1 的原文裁剪坐标
+│   ├── figs/fig1.png       ← 模板引用的 300 DPI 原图
 │   ├── chart-figure.html   ← 自绘图表的插入片段(data-selfchart + 「本页自绘」标注)
 │   └── example_paper.pdf   ← CI 冒烟测试用样例论文
 ├── vendor/
@@ -563,6 +536,7 @@ paper-reading-html/
 │   ├── extract_figs.py     ← crops.json → 300DPI PNG
 │   ├── verify_crops.py     ← 几何审计:页号一致/像素一致/图注包含/边框渗墨/覆盖
 │   ├── add_pagerefs.py     ← crops.json → 图注原文页码(span.pgref)
+│   ├── sync_reader.py      ← 预览、校对或同步 v2.2 公共样式和脚本
 │   ├── validate.py         ← 源码层校验(结构/编号/锚点/空壳/$..$ 冲突)
 │   ├── render_assert.py    ← 渲染层断言(Chromium:金额存活/KaTeX/破图/溢出/报错)
 │   ├── check_collection.py ← 合集一致性(卡片序号/README↔卡片/统计从磁盘重算)

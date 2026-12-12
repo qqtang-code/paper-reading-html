@@ -16,6 +16,8 @@ Exit codes:
 import os
 import re
 import sys
+from collections import Counter
+from html.parser import HTMLParser
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +173,131 @@ def check_crops_coverage(path, src):
 
 
 # ---------------------------------------------------------------------------
+# Opt-in v2.2 reader contract
+# ---------------------------------------------------------------------------
+class _Reader22(HTMLParser):
+    """Collect scoped elements without treating a nested </div> as the end
+    of the entire hero, navigation strip or interactive example."""
+    VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.ids = Counter()
+        self.sections, self.jumps, self.mobile, self.toc = [], [], [], []
+        self.cover = set()
+        self.headlines = 0
+        self.progress = False
+        self.trials = []
+
+    def inside(self, tag=None, cls=None):
+        return any((not tag or t == tag) and (not cls or cls in classes)
+                   for t, classes, _ in self.stack)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        ident = attrs.get("id")
+        if ident:
+            self.ids[ident] += 1
+        if tag == "h1" and self.inside("header", "hero"):
+            self.headlines += 1
+        if tag == "section":
+            self.sections.append("#" + (ident or ""))
+        if self.inside("nav", "topbar") and ident == "readProgress":
+            self.progress = True
+        if tag == "a":
+            href = (attrs.get("href") or "").strip()
+            if self.inside("nav", "topbar"):
+                if "jump" in classes:
+                    self.jumps.append(href)
+                if self.inside(cls="linkbar"):
+                    self.mobile.append(href)
+            if self.inside("nav", "toc") and href.startswith("#"):
+                self.toc.append(href)
+            if ("paper" in classes and self.inside("header", "hero")
+                    and self.inside("div", "meta") and href and not href.startswith("#")):
+                self.cover.add("div.meta a.paper[href]")
+
+        polite = attrs.get("aria-live") == "polite"
+        if "trial" in classes:
+            self.trials.append(Counter())
+        if self.inside(cls="trial"):
+            trial = self.trials[-1]
+            if tag == "button" and self.inside(cls="choices"):
+                trial["buttons"] += 1
+            if "result" in classes:
+                trial["results"] += 1
+                if not polite and not any(live for _, _, live in self.stack):
+                    trial["silent"] += 1
+
+        if tag not in self.VOID:
+            self.stack.append((tag, classes, polite))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, text):
+        if text.strip() and self.inside("header", "hero"):
+            if self.inside("h1"):
+                self.cover.add("h1 small" if self.inside("small") else "h1 short name")
+            if self.inside("div", "subtitle"):
+                self.cover.add("div.subtitle")
+            if self.inside("div", "meta") and self.inside("a", "paper"):
+                self.cover.add("paper title")
+
+
+def check_reader22(src):
+    """Only marked pages opt in. Archived readers retain their old checks."""
+    reader = _Reader22()
+    reader.feed(_strip_noise(src))
+    reader.close()
+    errors = []
+    duplicates = sorted(i for i, n in reader.ids.items() if n > 1)
+    if duplicates:
+        errors.append(f"duplicate ids: {duplicates}")
+    if reader.headlines != 1:
+        errors.append("header.hero must have exactly one h1")
+    required = {"h1 short name", "h1 small", "div.subtitle", "div.meta a.paper[href]", "paper title"}
+    if required - reader.cover:
+        errors.append(f"missing header.hero content: {sorted(required - reader.cover)}")
+    if not reader.progress:
+        errors.append("missing reading progress bar .topbar #readProgress")
+    css = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style>", src, re.S | re.I))
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    if not re.search(r"figure\.fig\s+figcaption\s*\{[^}]*\bborder-top\s*:\s*"
+                     r"1px\s+solid\s+var\(\s*--border\s*\)", css):
+        errors.append("missing figure.fig figcaption divider (border-top:1px solid var(--border))")
+
+    # The compact desktop and mobile strips may show a subset of a long TOC.
+    if not reader.jumps or reader.jumps != reader.mobile:
+        errors.append(f"topbar .jump anchors {reader.jumps} and .linkbar anchors "
+                      f"{reader.mobile} must match and be nonempty")
+    for label, links in ((".jump", reader.jumps), (".toc", reader.toc)):
+        if len(links) != len(set(links)):
+            errors.append(f"duplicate {label} links: {links}")
+    unresolved = [s for s in reader.toc if s[1:] not in reader.ids]
+    if unresolved:
+        errors.append(f"unresolved .toc links: {unresolved}")
+    missing = [s for s in reader.sections if s not in reader.toc or s == "#"]
+    if not reader.sections or missing:
+        errors.append(f".toc must include every section id; missing: {missing}")
+    if [s for s in reader.toc if s in reader.jumps] != reader.jumps:
+        errors.append(".jump anchors must be a subset of .toc links in reading order")
+
+    for i, trial in enumerate(reader.trials, 1):
+        if trial["buttons"] < 2 or trial["buttons"] != trial["results"]:
+            errors.append(f"trial #{i}: expected one .result per .choices button (at least two); "
+                          f"got {trial['buttons']} buttons and {trial['results']} results")
+        if trial["silent"]:
+            errors.append(f'trial #{i}: each .result needs an aria-live="polite" region')
+    return errors
+
+
+# ---------------------------------------------------------------------------
 # page validation
 # ---------------------------------------------------------------------------
 def validate_one(path, siblings=()):
@@ -323,6 +450,12 @@ def validate_one(path, siblings=()):
     if missing_feats:
         problems.append(f"missing reader-experience features: {missing_feats}")
 
+    # The v2.2 template makes the reading-comfort layer mandatory.
+    reader22 = re.search(r"""<html\b[^>]*\sdata-reader\s*=\s*['"]2\.2['"]""",
+                         _strip_noise(src), re.I)
+    if reader22:
+        problems += check_reader22(src)
+
     # 7c. v2.1 reading-comfort layer. Checked as WARN, not FAIL: pages produced by an
     # older template are still perfectly readable, and forcing a rebuild of every
     # archived page just to pick these up would churn the collection. A page that
@@ -334,7 +467,7 @@ def validate_one(path, siblings=()):
             "figure.fig figcaption" in src and "border-top:1px solid var(--border)" in src,
     }
     missing_v21 = [k for k, ok in v21.items() if not ok]
-    if missing_v21:
+    if not reader22 and missing_v21:
         warns.append(f"v2.1 阅读体验件缺失(旧模板产物可忽略,新页面建议补全):{missing_v21}")
 
     # 7d. .linkbar must mirror .jump anchors: the phone navigator is a separate
@@ -342,7 +475,7 @@ def validate_one(path, siblings=()):
     # section unreachable on mobile — a silent, hard-to-notice defect.
     jump_hrefs = re.findall(r'<a class="jump" href="#([^"]+)"', src)
     bar_blk = re.search(r'<div class="linkbar".*?</div>', src, re.S)
-    if jump_hrefs and bar_blk:
+    if not reader22 and jump_hrefs and bar_blk:
         bar_hrefs = re.findall(r'href="#([^"]+)"', bar_blk.group(0))
         if jump_hrefs != bar_hrefs:
             problems.append(

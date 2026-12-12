@@ -19,6 +19,8 @@ actually sees:
     4. no leftover ``\\(`` / ``\\)`` delimiters leak into visible text
     5. the page does not scroll horizontally
     6. no console errors / page errors
+    7. pages marked data-reader="2.2" work at desktop and phone widths, including
+       navigation, theme, image zoom, and optional trial and language controls
 
 Exit codes:
     0 = PASS
@@ -64,45 +66,33 @@ def strip_source_noise(src):
     return src
 
 
-def amounts_from_source(body):
-    """Distinct ``$1.23``-style amounts in the (noise-stripped) source.
+def amounts_from_source(body, single_dollar_enabled=True):
+    """Find distinct literal USD amounts in body text, including same-line prices.
 
-    A leading ``$`` followed by digits is only a *dollar amount* when it is not
-    really the opening of an inline math span. ``$24.00/6.31 = 3.80$``,
-    ``$2 \\times 128 = 32768$`` and ``$0.1$`` are formulas whose first token
-    happens to be a number; naively treating them as prices produced 17 phantom
-    "swallowed dollar amount" failures on a real page whose every ``$`` was math.
-
-    Rejection rules, in order:
-      * the span closes immediately (``$0.1$``) - a one-token formula;
-      * the digit run continues into an operator (``$2 \\times``, ``$10^{-3}``,
-        ``$24.00/6.31``);
-      * the ``$`` opens a span that closes on the same line - the standard inline
-        math shape. A genuine price is never followed by another ``$`` before the
-        line ends, so this is the decisive test.
+    A numeric formula like $0.1$ ends with a closing delimiter. When two prices
+    collide, *both* delimiters introduce a number ($7.23 and $0.583). Preserve
+    those pairs so the rendered-text check can detect the swallowed signs.
     """
-    found = set()
-    for m in re.finditer(r"\$(\d[\d,]*(?:\.\d+)?)", body):
-        tail = body[m.end():m.end() + 4]
-        if tail.startswith("$") or re.match(r"\s*(?:[/=+*-\u00d7^<>)\}]|\\)", tail):
-            continue
-        line_end = body.find("\n", m.end())
-        line_end = len(body) if line_end == -1 else line_end
-        if "$" in body[m.end():line_end]:
-            continue
-        found.add("$" + m.group(1).rstrip(".,"))
-    return found
+    body = re.sub(r"<head\b.*?</head>|<[^>]+>", " ", body, flags=re.S | re.I)
+    body = re.sub(r"\$\$.*?\$\$|\\\(.*?\\\)", " ", body, flags=re.S)
+    if single_dollar_enabled:
+        def remove_math(m):
+            if m[1][:1].isdigit() and body[m.end():m.end() + 1].isdigit():
+                return m[0]
+            return " "
+        body = re.sub(r"\$([^$]+)\$", remove_math, body)
+    return set(re.findall(r"\$\d+(?:,\d{3})*(?:\.\d+)?", body))
 
 
 def count_math_sites(body, single_dollar_enabled=True):
     """Number of math expressions the renderer should typeset.
 
     Three delimiter families exist: ``$$...$$`` (display), ``\\(...\\)`` (inline)
-    and single-``$...$`` (inline, the template default). Which ones are live
+    and single-``$...$`` (inline on older pages). Which ones are live
     depends on the page's ``renderMathInElement`` config:
 
-      * default template          -> ``$$`` and ``$`` are math
-      * paper quotes USD amounts  -> the ``$`` entry is removed and inline math is
+      * single dollar enabled     -> ``$$`` and ``$`` are math
+      * single dollar disabled    -> the ``$`` entry is removed and inline math is
                                      written ``\\(...\\)``; a single ``$`` is then a
                                      *currency sign*, and pairing two of them as a
                                      formula is what produced the original bug this
@@ -151,10 +141,134 @@ def preflight(html_path, src):
     return missing, len(seen)
 
 
+def check_reader(page, facts):
+    """Exercise the versioned reader in a fresh browser context, following links last."""
+    from playwright.sync_api import expect
+
+    def require(ok, message):
+        if not ok:
+            raise AssertionError(message)
+
+    def check_width():
+        overflow = page.evaluate("document.documentElement.scrollWidth - innerWidth")
+        facts["mobile_overflow_px"] = overflow
+        require(overflow <= 2, f"phone viewport scrolls horizontally by {overflow}px")
+
+    def jump(link, anchor):
+        link.click()
+        # Wait for smooth scrolling and the reader's next animation frame. A URL
+        # hash alone does not imply the heading is visible below the sticky bar.
+        page.wait_for_function("""hash => {
+            const y = document.getElementById(hash.slice(1)).getBoundingClientRect().top;
+            return location.hash === hash && y < innerHeight &&
+                y >= document.querySelector('.topbar').getBoundingClientRect().bottom - 2 &&
+                document.querySelector('.jump[aria-current]')?.hash === hash &&
+                document.getElementById('readProgress').getBoundingClientRect().width > 0;
+        }""", arg=anchor)
+
+    page.set_default_timeout(5000)
+    root = page.locator("html")
+    desktop = page.locator(".topbar .jump")
+    mobile = page.locator(".topbar .linkbar a")
+    facts["step"] = "section navigation"
+    hrefs = "links => links.map(a => a.getAttribute('href'))"
+    anchors = desktop.evaluate_all(hrefs)
+    require(anchors and anchors == mobile.evaluate_all(hrefs),
+            "desktop and mobile chapter links differ or are empty")
+    require(len(set(anchors)) == len(anchors) and page.evaluate("""ids =>
+        ids.every(id => id?.startsWith('#') && document.getElementById(id.slice(1)))""", anchors),
+        "duplicate or unresolved chapter link")
+    require(desktop.first.is_visible() and not mobile.first.is_visible(),
+            "desktop should show chapter links and hide the mobile strip")
+    jump(desktop.first, anchors[0])
+
+    facts["step"] = "theme"
+    old_bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    theme = "light" if root.get_attribute("data-theme") == "dark" else "dark"
+    page.locator(".theme-toggle").click()
+    expect(root).to_have_attribute("data-theme", theme)
+    require(page.evaluate("localStorage.getItem('pr-theme')") == theme, "theme preference lost")
+    page.wait_for_function("old => getComputedStyle(document.body).backgroundColor !== old", arg=old_bg)
+
+    facts["step"] = "mobile layout"
+    page.set_viewport_size({"width": 390, "height": 844})
+    require(mobile.first.is_visible() and not desktop.first.is_visible(),
+            "phone should show the chapter strip and hide desktop chapter links")
+    check_width()
+
+    if facts["figures"]:
+        facts["step"] = "image lightbox"
+        image = page.locator("figure.fig img").first
+        src = image.evaluate("img => img.currentSrc")
+        image.click()
+        zoom = page.locator("#lightbox.open #lbImg")
+        expect(zoom).to_be_visible()
+        require(zoom.evaluate("img => img.currentSrc") == src, "lightbox shows a different image")
+        zoom.click()
+        expect(page.locator("#lightbox.open.full")).to_be_visible()
+        require(zoom.evaluate("""img => img.naturalWidth > 0 &&
+            Math.abs(img.clientWidth - img.naturalWidth) <= 1 &&
+            Math.abs(img.clientHeight - img.naturalHeight) <= 1"""),
+            "lightbox does not expand to the original image size")
+        page.keyboard.press("Escape")
+        expect(page.locator("#lightbox")).to_be_hidden()
+        expect(image).to_be_focused()
+
+    trials = page.locator(".trial")
+    facts["trials"] = trials.count()
+    for n in range(facts["trials"]):
+        facts["step"] = f"trial #{n + 1}"
+        trial = trials.nth(n)
+        buttons, results = trial.locator(".choices button"), trial.locator(".result")
+        count = buttons.count()
+        require(count >= 2 and count == results.count(), "expected a result for each of 2+ choices")
+        # Check the initial state and click every choice, including the return to the first.
+        for i in range(count + 1):
+            k = i % count
+            if i:
+                buttons.nth(k).scroll_into_view_if_needed()
+                buttons.nth(k).click()
+            require(trial.locator('.choices button[aria-pressed="true"]').count() == 1 and
+                    buttons.nth(k).get_attribute("aria-pressed") == "true" and
+                    trial.locator(".result:visible").count() == 1 and results.nth(k).is_visible(),
+                    f"choice {k + 1} should show only its own result")
+            check_width()
+
+    facts["step"] = "mobile navigation"
+    index = 1 if len(anchors) > 1 else 0
+    anchor = anchors[index]
+    jump(mobile.nth(index), anchor)
+    toggle = page.locator(".topbar .lang-toggle")
+    facts["language_toggle"] = bool(toggle.count())
+    if facts["language_toggle"]:
+        facts["step"] = "language switch"
+        lang = "zh" if (root.get_attribute("lang") or "").lower().startswith("en") else "en"
+        dest = toggle.evaluate("a => a.href.split('#')[0]")
+        require(dest.startswith("file://"), "language switch must target a local edition")
+        # A digest can group several full sections under one translated heading.
+        mapping = (toggle.get_attribute("data-sections") or "").split()
+        if mapping:
+            sections = page.locator("main section[id]").evaluate_all("els => els.map(s => s.id)")
+            require(anchor[1:] in sections, f"cannot map chapter {anchor} to the other edition")
+            pos = sections.index(anchor[1:])
+            if pos < len(mapping):
+                anchor = "#" + mapping[pos]
+        toggle.click(timeout=30000)
+        loaded_lang = (root.get_attribute("lang") or "").lower().split("-")[0]
+        require(page.url.split("#")[0] == dest and loaded_lang == lang,
+                f"language switch failed to load the {lang} edition")
+        require(page.evaluate("localStorage.getItem('pr-lang')") == lang, "language preference lost")
+        require(page.evaluate("ids => ids.every(id => document.getElementById(id))", mapping),
+                "language mapping contains a missing target")
+        if page.evaluate("id => !!document.getElementById(id)", anchor[1:]):
+            require(page.evaluate("location.hash") == anchor, f"language switch lost {anchor}")
+    facts["step"] = "complete"
+
+
 def run_checks(html_path, src):
     """Open the page in Chromium and collect rendered facts + failures."""
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import Error, sync_playwright
     except ImportError:
         print("render_assert: Playwright is not installed.\n"
               "  pip install playwright && playwright install chromium\n"
@@ -163,8 +277,9 @@ def run_checks(html_path, src):
         sys.exit(EXIT_ENV)
 
     body = strip_source_noise(src)
-    expect_amounts = amounts_from_source(body)
-    expect_math = count_math_sites(body, single_dollar_math(src))
+    dollar_math = single_dollar_math(src)
+    expect_amounts = amounts_from_source(body, dollar_math)
+    expect_math = count_math_sites(body, dollar_math)
 
     fails, warns, facts = [], [], {}
     with sync_playwright() as p:
@@ -226,6 +341,12 @@ def run_checks(html_path, src):
         overflow = page.evaluate(
             "() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
         facts["overflow_px"] = overflow
+
+        if page.locator("html").get_attribute("data-reader") == "2.2":
+            try:
+                check_reader(page, facts)
+            except (Error, AssertionError) as exc:
+                fails.append(f"reader v2.2 {facts['step']}: {exc}")
 
         facts["console_errors"] = console_errors[:5]
         facts["page_errors"] = page_errors[:5]
@@ -294,6 +415,10 @@ def main():
               f"错误={facts['katex_errors']} 残留分隔符={facts['delimiter_leak']}")
         print(f"  布局      横向溢出={facts['overflow_px']}px  "
               f"console/pageerror={len(facts['console_errors']) + len(facts['page_errors'])}")
+        if "step" in facts:
+            print(f"  交互      reader v2.2 {facts['step']}  "
+                  f"mobile-overflow={facts.get('mobile_overflow_px', 'n/a')}  "
+                  f"trials={facts.get('trials', 'n/a')}  lang={facts.get('language_toggle', 'n/a')}")
         for w in warns:
             print(f"  WARN (recommended): {w}")
         if fails:

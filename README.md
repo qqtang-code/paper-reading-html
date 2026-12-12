@@ -1,6 +1,21 @@
 # paper-reading-html
 
-把一篇论文变成**图文配合**的中文精读 HTML 页面——所有图表按原文 300 DPI 高清提取、等比展示不裁剪,图表嵌在对应讲解段落里,而不是"图表单列、文字单讲"。支持配套英文版(`en.html`)与全站 中/EN 一键切换。为 ZCode 环境设计,同时提供手动脚本可供独立使用。
+从论文 PDF 生成可以直接在浏览器中阅读的中文精读页。原图、表格和算法按 300 DPI 提取，放在对应讲解旁。支持配套英文版、同章节切换和 GitHub Pages 合集。
+
+## v2.2 阅读页
+
+打开 [ReSET 模板节选](assets/template.html) 可以体验新版。首屏先说明论文解决什么问题，完整题名和出处放在下方。正文用双栏目录、窄屏章节条和分层图注组织长文。点图片可以看原尺寸，按 Esc 回到原来的位置。第五节可以切换三档采样温度，比较两个模型的得分。
+
+- 参阅[改版 diff 和迁移方法](references/reader-v2.2.md)，了解如何保留旧页正文、双语锚点和站内链接。
+- `scripts/sync_reader.py` 默认预览差异，加 `--check` 检查漂移，加 `--write` 才同步 v2.2 的通用样式和脚本。
+- 源码检查和浏览器检查会验证新版的目录、主题、手机布局、看图、可选交互算例和双语切换。
+
+```bash
+# 在仓库根目录验证自带示例
+python3 -m pip install pymupdf playwright
+python3 -m playwright install chromium
+(cd assets && python3 ../scripts/validate.py template.html && python3 ../scripts/render_assert.py template.html)
+```
 
 ## 用法(A 方案:在 ZCode 里)
 
@@ -17,7 +32,7 @@ mkdir -p ~/.agents/skills && git clone https://github.com/qqtang-code/paper-read
 - "把本地这个 PDF 做成精读页"
 - 或强制触发:`/paper-reading-html <需求>`
 
-产出固定为 `xxx论文精读_HTML.html` + 同目录 `figs/`(原始 300 DPI 图,页面等比展示)。
+单篇产出包括 HTML 和同目录 `figs/`。新合集条目用 `index.html` 放中文正文，`en.html` 放英文正文。
 
 ## 用法(B 方案:手动使用)
 
@@ -60,15 +75,15 @@ python3 scripts/render_assert.py 你的页面.html     # 渲染层(需 playwrigh
 | `scripts/add_pagerefs.py` | 从 `crops.json` 给每张图注注入原文页码 `span.pgref`(幂等,自动补 CSS) |
 | `scripts/vendor_check.py` | 校验 `vendor/lieflat-charts/` 副本完整、许可证随副本分发(CI 也跑) |
 
-> **为什么需要渲染层校验**:KaTeX 用 `{left:'$',right:'$'}` 作内联分隔符时,正文里的
-> 美元金额(`$0.583`、`$7.23`…)会被成对当公式,中间整段文字被排成斜体乱码——
-> **源码完全合法、`validate.py` 全 PASS、页面已经坏了**。报了成本数字的论文必然踩这个坑,
-> 所以模板里留了维护者注释,`validate.py`(静态)与 `render_assert.py`(渲染)两头堵。
-| `assets/template.html` | 图文配合页面样式骨架(hero/目录/章节/图注/表格样式) |
+| `scripts/sync_reader.py` | 同步 v2.2 模板的三个公共区块，默认只输出 diff |
+| `assets/template.html` | 可运行的 ReSET 节选，附 `assets/figs/fig1.png` 和 `assets/crops.json` |
+| `references/reader-v2.2.md` | 版式差异、旧页迁移、按章节切换语言和验收方法 |
 | `assets/chart-figure.html` | **本页自绘图表的插入片段**(`data-selfchart` + 「本页自绘」标注,复制即用) |
 | `references/lieflat-charts.md` | **本页自绘图表的完整规程**:何时画 + 交付契约 + 用法 + 许可说明 |
 | `vendor/lieflat-charts/` | 图表法典**副本**(catalog / galleries / tokens / reports,1.4MB,离线可用;PolyForm **非商业**许可) |
 | `SKILL.md` | ZCode 技能主体:完整流程与铁律 |
+
+> 同一行里的 `$0.583` 和 `$7.23` 可能被旧版 KaTeX 当成公式边界。新版行内公式用 `\(...\)`，浏览器测试会检查金额是否仍按原文显示。
 
 ## 产出规范(铁律)
 
@@ -85,8 +100,8 @@ python3 scripts/render_assert.py 你的页面.html     # 渲染层(需 playwrigh
    校验器会检测"只有 caption、无内容单元格"的空壳表并判 FAIL;
    术语速查这类真实数据表不受影响(须带 thead/tbody 内容行)。
 5. 文本/结构用文件写入,避免 heredoc 转义;超长 HTML 分 part1/part2 写后 cat 合并。
-6. **读者体验层(模板内置,校验器强制检查)**:深色模式(记忆偏好)、顶栏章节跳转、点击图片 lightbox 看原图、回到顶部、术语速查 + 正文 `<abbr>` 悬停释义、公式用 KaTeX 渲染(display $$…$$ + 内联 $…$)、og 分享标签、打印友好。
-   另有三个 **v2.1 阅读舒适件**(校验器给 WARN 提醒):顶栏底边的**阅读进度条**;窄屏(<860px)下自动切换出的**横向滚动章节条**替代桌面章节链接;`figcaption` 改为图片下的**附着说明**(分割线 + 中文解读 14px 为主、英文原句与页码降级),不再与 `note`/`takeaway` 抢同一种"色条卡片"外观。
+6. **阅读体验**。新页面保留 `data-reader="2.2"`、封面、两套一致的导航、阅读进度和打印样式。使用 `.zh` 或 `.ex` 解释图表，`.pgref` 标页码。保留术语速查、可聚焦的图片和原尺寸看图。
+7. **实验对照**。需要切换同一组实验的不同设置时可以用 `.trial`。每个按钮对应一段真实结果，附来源、基线和推算依据，打印时展开所有结果。
 8. **自绘图表与论文图表严格区分(可选能力)**:论文给不出一张关键对照/推导视图时,可按
    `references/lieflat-charts.md` 自绘一张(选型与绘制走 `vendor/lieflat-charts/` 的法典)。三条硬规则:
    **不占用 Figure/Table 编号**、**每个数字都能回到原文(推算标「整理/推算」,不得引入论文之外的数字)**、
@@ -99,7 +114,7 @@ python3 scripts/render_assert.py 你的页面.html     # 渲染层(需 playwrigh
 
 - 精读页顶栏 中/EN 按钮互相跳转,切换时先写偏好再导航;
 - 合集门户用"双 span + CSS 显隐"做**页内即时切换**(不复制页面、两种语言都可被搜索引擎索引、首帧前设置语言不闪屏);
-- 目录入口 `index.html` 按语言偏好 `location.replace` 分流,并留无 JS 兜底链接。
+- 精读页按文件固定语言。历史分流入口保留既有路径和无脚本兜底链接，切换器直接链接对方正文。
 
 校验器会检查切换器指向的目标文件真实存在。完整模式与代码样例见 `SKILL.md` 第 7 步。
 
@@ -114,15 +129,9 @@ gh api -X POST repos/<user>/<PaperName>-Project-Page/pages \
 
 ## 实例
 
-- 本 skill 首个产物(实测校验通过):ReSET 论文精读页 <https://qqtang-code.github.io/ReSET-Project-Page/>
-  - 8 张 Figure(300 DPI)+ 16 张 Table 全部内嵌,图文随讲解段落走。
-- 双语合集(中/EN 全站切换,18 个页面 + 262 个请求线上验收零失败,按「注意力与 KV Cache / 高效推理与部署 / 评测基准」三类组织):
-  <https://qqtang-code.github.io/Paper-Reading-Collection/>
-  - 7 篇中文精读 + 7 篇英文版(Declarative Attention、DeepSeek-V4.1-Flash 为完整镜像,其余为速读版);
-  - 完整英文版示例:<https://qqtang-code.github.io/Paper-Reading-Collection/attention-kv-cache/declarative-attention/en.html>
-- 溯源与深读增强的完整示例(读数约定 / 行内引用 / 技术来源一览 / 未披露清单 / 图注原文页码):
-  DeepSeek-V4.1-Flash 精读页 <https://qqtang-code.github.io/DeepSeek-V4.1-Flash-Project-Page/>
-  - 中文页与英文页均含全部图表(300 DPI,18 张)、层配置落层走查与上述溯源规范。
+- [ReSET 中文精读](https://qqtang-code.github.io/Paper-Reading-Collection/efficient-inference/reset/)包含 8 张图和 16 张表。
+- [PISA 中文版](https://qqtang-code.github.io/Paper-Reading-Collection/attention-kv-cache/pisa/)和[英文版](https://qqtang-code.github.io/Paper-Reading-Collection/attention-kv-cache/pisa/en.html)示范章节映射。
+- [双语合集](https://qqtang-code.github.io/Paper-Reading-Collection/)按注意力与 KV 缓存、高效推理、评测基准组织。
 
 ## 许可证
 
